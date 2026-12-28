@@ -83,6 +83,7 @@ import {
   resolveParentProxy,
 } from './parent-proxy.js'
 import { matchesDomainPattern } from './domain-pattern.js'
+import { createCidrMatcher } from './cidr-pattern.js'
 import type { ChildProcess } from 'node:child_process'
 import type { ResolvedParentProxy } from './parent-proxy.js'
 import { EOL } from 'node:os'
@@ -188,6 +189,8 @@ function createManager(legacySingleton: boolean): ISandboxManager {
   // ============================================================================
 
   let config: SandboxRuntimeConfig | undefined
+  let allowedCidrMatcher: (hostname: string) => boolean = () => false
+  let deniedCidrMatcher: (hostname: string) => boolean = () => false
   let httpProxyServer: ReturnType<typeof createHttpProxyServer> | undefined
   let socksProxyServer: SocksProxyWrapper | undefined
   let muxProxyServer: MuxProxyServer | undefined
@@ -270,7 +273,11 @@ function createManager(legacySingleton: boolean): ISandboxManager {
     // or `127.1` slips past a denylist entry for the dotted-decimal form.
     const canonicalHost = canonicalizeHost(host) ?? host
 
-    // Check denied domains first
+    // Check denied CIDRs and domains first
+    if (deniedCidrMatcher(canonicalHost)) {
+      logForDebugging(`Denied by CIDR config rule: ${host}:${port}`)
+      return false
+    }
     for (const deniedDomain of config.network.deniedDomains) {
       if (matchesDomainPattern(canonicalHost, deniedDomain)) {
         logForDebugging(`Denied by config rule: ${host}:${port}`)
@@ -278,7 +285,11 @@ function createManager(legacySingleton: boolean): ISandboxManager {
       }
     }
 
-    // Check allowed domains
+    // Check allowed CIDRs and domains
+    if (allowedCidrMatcher(canonicalHost)) {
+      logForDebugging(`Allowed by CIDR config rule: ${host}:${port}`)
+      return true
+    }
     for (const allowedDomain of config.network.allowedDomains) {
       if (matchesDomainPattern(canonicalHost, allowedDomain)) {
         logForDebugging(`Allowed by config rule: ${host}:${port}`)
@@ -480,6 +491,8 @@ function createManager(legacySingleton: boolean): ISandboxManager {
 
     // Store config for use by other functions
     config = runtimeConfig
+    allowedCidrMatcher = createCidrMatcher(config.network.allowedCidrs)
+    deniedCidrMatcher = createCidrMatcher(config.network.deniedCidrs)
 
     // Resolve parent/upstream proxy from config or HTTP_PROXY env before we
     // start our own listeners (which will later shadow those vars in the child).
@@ -1143,10 +1156,14 @@ function createManager(legacySingleton: boolean): ISandboxManager {
     // absent one are semantically identical.
     const allowedHosts = config.network.allowedDomains
     const deniedHosts = config.network.deniedDomains
+    const allowedCidrs = config.network.allowedCidrs
+    const deniedCidrs = config.network.deniedCidrs
 
     return {
       allowedHosts,
       ...(deniedHosts.length > 0 && { deniedHosts }),
+      ...(allowedCidrs && allowedCidrs.length > 0 && { allowedCidrs }),
+      ...(deniedCidrs && deniedCidrs.length > 0 && { deniedCidrs }),
     }
   }
 
@@ -1338,12 +1355,14 @@ function createManager(legacySingleton: boolean): ISandboxManager {
 
     // Check if network config is specified - this determines if we need network restrictions
     // Network restriction is needed when:
-    // 1. customConfig has network.allowedDomains defined (even if empty array = block all)
-    // 2. OR config has network.allowedDomains defined (even if empty array = block all)
-    // An empty allowedDomains array means "no domains allowed" = block all network access
+    // 1. customConfig has network.allowedDomains/allowedCidrs defined (even if empty array = block all)
+    // 2. OR config has network.allowedDomains/allowedCidrs defined (even if empty array = block all)
+    // An empty allowlist means "nothing allowed" = block all network access
     const hasNetworkConfig =
       customConfig?.network?.allowedDomains !== undefined ||
-      config?.network?.allowedDomains !== undefined
+      customConfig?.network?.allowedCidrs !== undefined ||
+      config?.network?.allowedDomains !== undefined ||
+      config?.network?.allowedCidrs !== undefined
 
     // Network RESTRICTION is needed whenever network config is specified
     // This includes empty allowedDomains which means "block all network"
@@ -1487,7 +1506,9 @@ function createManager(legacySingleton: boolean): ISandboxManager {
     if (platform === 'windows') {
       const hasNetworkConfig =
         customConfig?.network?.allowedDomains !== undefined ||
-        config?.network?.allowedDomains !== undefined
+        customConfig?.network?.allowedCidrs !== undefined ||
+        config?.network?.allowedDomains !== undefined ||
+        config?.network?.allowedCidrs !== undefined
       if (hasNetworkConfig) {
         if (!(await waitForNetworkInitialization()) || !managerContext) {
           throw new Error(
@@ -1614,7 +1635,8 @@ function createManager(legacySingleton: boolean): ISandboxManager {
    *
    * **Network/allowlist changes are a live swap**: the running
    * mux proxy reads `config.network.allowedDomains` /
-   * `deniedDomains` per-request (via `filterNetworkRequest`), so
+   * `deniedDomains` / `allowedCidrs` / `deniedCidrs` per-request
+   * (via `filterNetworkRequest`), so
    * reassigning `config` here takes effect on the next connection
    * with no proxy rebind and no port change — on every platform,
    * including Windows. This is what lets a host enable/deny domains
@@ -1649,6 +1671,8 @@ function createManager(legacySingleton: boolean): ISandboxManager {
     const { filterRequest, ...rest } = newConfig.network
     config = structuredClone({ ...newConfig, network: rest })
     config.network.filterRequest = filterRequest
+    allowedCidrMatcher = createCidrMatcher(config.network.allowedCidrs)
+    deniedCidrMatcher = createCidrMatcher(config.network.deniedCidrs)
     // Re-resolve parent proxy so hot-reload picks up changes. Note: the proxy
     // servers capture `parentProxy` by value at creation, so changes here take
     // effect only on re-initialize. This keeps the state consistent for the

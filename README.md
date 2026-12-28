@@ -314,6 +314,8 @@ Uses an **allow-only pattern** - all network access is denied by default.
 
 - `network.allowedDomains` - Array of allowed domains (supports wildcards like `*.example.com`). Empty array = no network access.
 - `network.deniedDomains` - Array of denied domains (checked first, takes precedence over allowedDomains)
+- `network.allowedCidrs` - Array of allowed IPv4/IPv6 CIDR ranges (e.g., `["10.0.0.0/8", "fd00::/8"]`). Matches destination IP literals; hostnames must use `allowedDomains`. Single addresses require an explicit prefix (`/32` or `/128`). IPv4-mapped IPv6 destinations match IPv4 ranges.
+- `network.deniedCidrs` - Array of denied IPv4/IPv6 CIDR ranges (checked first, takes precedence over `allowedCidrs` and `allowedDomains`).
 - `network.allowLocalBinding` - Allow binding to local ports (boolean, default: false)
 - `network.allowUnauthenticatedSocksProxy` - Disable authentication for the local SOCKS proxy (boolean, default: false). This enables Git-over-SSH with the built-in macOS `nc`, which cannot send SOCKS5 credentials. Domain filtering still applies, but any local process that discovers the proxy port can use it while the sandbox is running.
 

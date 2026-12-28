@@ -8,6 +8,7 @@ import type { FilterRequestCallback } from './request-filter.js'
 import { isAbsolute } from 'node:path'
 import { z } from 'zod/v3'
 import { isInjectHostCoveredByAllowedDomains } from './domain-pattern.js'
+import { isValidCidrPattern } from './cidr-pattern.js'
 
 /**
  * Schema for domain patterns (e.g., "example.com", "*.npmjs.org")
@@ -53,6 +54,14 @@ const domainPatternSchema = z.string().refine(
       'Invalid domain pattern. Must be a valid domain (e.g., "example.com") or wildcard (e.g., "*.example.com"). Overly broad patterns like "*.com" or "*" are not allowed for security reasons.',
   },
 )
+
+/**
+ * Schema for CIDR patterns (e.g., "10.0.0.0/8", "fd00::/8")
+ */
+const cidrPatternSchema = z.string().refine(isValidCidrPattern, {
+  message:
+    'Invalid CIDR pattern. Must be an IPv4 or IPv6 CIDR range with a prefix length (e.g., "10.0.0.0/8", "192.168.1.0/24", "fd00::/8").',
+})
 
 /**
  * Schema for filesystem paths
@@ -544,6 +553,22 @@ export const NetworkConfigSchema = z.object({
     .array(z.union([z.literal('*'), domainPatternSchema]))
     .describe(
       'List of denied domains. Unlike allowedDomains, a bare "*" is accepted here (deny-all).',
+    ),
+  allowedCidrs: z
+    .array(cidrPatternSchema)
+    .optional()
+    .describe(
+      'List of allowed IPv4/IPv6 CIDR ranges (e.g., ["10.0.0.0/8", "fd00::/8"]). ' +
+        'Matches destination IP literals; hostnames are matched by allowedDomains. ' +
+        'IPv4-mapped IPv6 destinations are matched against IPv4 ranges.',
+    ),
+  deniedCidrs: z
+    .array(cidrPatternSchema)
+    .optional()
+    .describe(
+      'List of denied IPv4/IPv6 CIDR ranges. Checked before allows and takes ' +
+        'precedence over allowedCidrs and allowedDomains. Matches destination ' +
+        'IP literals; hostnames are matched by deniedDomains.',
     ),
   strictAllowlist: z
     .boolean()

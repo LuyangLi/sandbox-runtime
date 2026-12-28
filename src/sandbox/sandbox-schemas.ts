@@ -83,6 +83,8 @@ export interface CredentialRestrictionConfig {
 export interface NetworkRestrictionConfig {
   allowedHosts?: string[]
   deniedHosts?: string[]
+  allowedCidrs?: string[]
+  deniedCidrs?: string[]
 }
 
 export type NetworkHostPattern = {
